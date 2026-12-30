@@ -52,6 +52,7 @@ public:
     void addTable(const std::string& name, std::vector<PaletteStop> stops);
     void evaluate(const std::string& biomeRaw, float elevationDeg, bool isPM, PaletteResult& out) const;
 
+    static void lerpPaletteLab(const PaletteResult& a, const PaletteResult& b, float t, PaletteResult& out);
     static std::string normalizeKey(const std::string& s);
 
 private:

@@ -233,4 +233,12 @@ void SkyPaletteEngine::lerpLab(const float c0[3], const float c1[3], float t, fl
     labToSrgb(l, a, b, out);
 }
 
+void SkyPaletteEngine::lerpPaletteLab(const PaletteResult& a, const PaletteResult& b, float t, PaletteResult& out) {
+    float k = std::clamp(t, 0.0f, 1.0f);
+    lerpLab(a.top, b.top, k, out.top);
+    lerpLab(a.mid, b.mid, k, out.mid);
+    lerpLab(a.bot, b.bot, k, out.bot);
+    out.midStop = a.midStop + (b.midStop - a.midStop) * k;
+}
+
 } // namespace fmvk

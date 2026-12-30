@@ -1042,12 +1042,13 @@ void WeatherRenderer::queueSprite(const TextureEntry& tex, float cx, float cy, f
                                   float u0, float v0, float uw, float vh,
                                   float r, float g, float b, float a,
                                   bool additive, bool useLumaAsAlpha, float alphaBoost) {
-    if (!tex.valid() || a <= 0.004f || spriteDataList_.size() >= MAX_SPRITES) return;
+    float effA = a * elementAlpha_;
+    if (!tex.valid() || effA <= 0.004f || spriteDataList_.size() >= MAX_SPRITES) return;
     uint32_t idx = static_cast<uint32_t>(spriteDataList_.size());
     spriteDataList_.push_back({
         {cx, cy, w, h},
         {u0, v0, uw, vh},
-        {r, g, b, a},
+        {r, g, b, effA},
         {rot, 0.0f, useLumaAsAlpha ? 1.0f : 0.0f, alphaBoost},
     });
     if (!spriteBatches_.empty() &&
@@ -1070,7 +1071,8 @@ void WeatherRenderer::queueCloud(const CloudPair& pair, float cx, float cy, floa
                                  float tileX, float scrollX,
                                  float thinCloud,
                                  float scrX, float scrY, float scrGlow) {
-    if (pair.descSet == VK_NULL_HANDLE || cloudDataList_.size() >= MAX_CLOUDS) return;
+    float effA = tintA * elementAlpha_;
+    if (pair.descSet == VK_NULL_HANDLE || effA <= 0.004f || cloudDataList_.size() >= MAX_CLOUDS) return;
     uint32_t idx = static_cast<uint32_t>(cloudDataList_.size());
     cloudDataList_.push_back({
         {cx, cy, w, h},
@@ -1081,7 +1083,7 @@ void WeatherRenderer::queueCloud(const CloudPair& pair, float cx, float cy, floa
         {fillR, fillG, fillB, glitchMode},
         {rimR, rimG, rimB, 0.0f},
         {dirX, dirY, dirZ, 0.0f},
-        {tintR, tintG, tintB, tintA},
+        {tintR, tintG, tintB, effA},
         {scrX, scrY, 0.0f, 0.0f},
     });
     cloudCmdList_.push_back({pair.descSet, idx});
@@ -1089,13 +1091,14 @@ void WeatherRenderer::queueCloud(const CloudPair& pair, float cx, float cy, floa
 
 void WeatherRenderer::queueMoon(float xFrac, float yFrac, float sizeWFrac, float brightenDarks,
                                 float tr, float tg, float tb, const TextureEntry& tex, float alpha) {
-    if (!tex.valid() || alpha <= 0.004f) return;
+    float effA = alpha * elementAlpha_;
+    if (!tex.valid() || effA <= 0.004f) return;
     float sz = width_ * sizeWFrac;
     MoonDrawCmd cmd{};
     cmd.texSet = tex.descSet;
     cmd.pc.centerSize = {width_ * xFrac, height_ * yFrac, sz, sz};
     cmd.pc.res_rot_brighten = {static_cast<float>(width_), static_cast<float>(height_), 0.0f, brightenDarks};
-    cmd.pc.tint = {tr, tg, tb, alpha};
+    cmd.pc.tint = {tr, tg, tb, effA};
     moonCmdList_.push_back(cmd);
 }
 
@@ -1813,19 +1816,101 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
     float twilightFactor = smoothstepF(14.0f, 3.0f, elev) * smoothstepF(-10.0f, -1.0f, elev);
     float nightFactor = smoothstepF(2.0f, -10.0f, elev);
 
-    palette_.evaluate(biome, elev, isPM, tgtPalette_);
-    if (biome != lastBiome_) {
-        lastBiome_ = biome;
-        biomeBlendTimer_ = 0.65f;
-    } else if (biomeBlendTimer_ > 0.0f) {
-        biomeBlendTimer_ = std::max(0.0f, biomeBlendTimer_ - dt);
-    }
+    // Sequenced 4-stage weather transition state machine:
+    //   IDLE -> FADE_OUT (previous elements fade out) -> GRADIENT_LERP (sky morph in L*a*b*)
+    //        -> FADE_IN (next elements fade in) -> IDLE
+    constexpr float kFadeOutDur = 0.45f;
+    constexpr float kGradientDur = 0.65f;
+    constexpr float kFadeInDur = 0.55f;
+    auto isEmptyBiome = [](const std::string& b) {
+        return b == "LOADING" || b == "TERMINATED";
+    };
+
     if (!paletteInit_) {
+        displayBiome_ = biome;
+        targetBiome_ = biome;
+        transPhase_ = WeatherTransPhase::IDLE;
+        transT_ = 0.0f;
+        elementAlpha_ = 1.0f;
+        palette_.evaluate(displayBiome_, elev, isPM, tgtPalette_);
         curPalette_.copyFrom(tgtPalette_);
         paletteInit_ = true;
     } else {
-        float palRate = (biomeBlendTimer_ > 0.0f) ? 3.5f : 10.0f;
-        curPalette_.lerpToward(tgtPalette_, dt * palRate);
+        if (biome != targetBiome_) {
+            if (transPhase_ == WeatherTransPhase::IDLE) {
+                targetBiome_ = biome;
+                if (isEmptyBiome(displayBiome_)) {
+                    transStartPalette_.copyFrom(curPalette_);
+                    transPhase_ = WeatherTransPhase::GRADIENT_LERP;
+                    transT_ = 0.0f;
+                    elementAlpha_ = 0.0f;
+                } else {
+                    transPhase_ = WeatherTransPhase::FADE_OUT;
+                    transT_ = 0.0f;
+                }
+            } else if (transPhase_ == WeatherTransPhase::FADE_OUT) {
+                targetBiome_ = biome;
+            } else if (transPhase_ == WeatherTransPhase::GRADIENT_LERP) {
+                transStartPalette_.copyFrom(curPalette_);
+                targetBiome_ = biome;
+                transT_ = 0.0f;
+            } else { // FADE_IN
+                targetBiome_ = biome;
+                transPhase_ = WeatherTransPhase::FADE_OUT;
+                transT_ = std::clamp(1.0f - elementAlpha_, 0.0f, 1.0f);
+            }
+        }
+
+        switch (transPhase_) {
+            case WeatherTransPhase::IDLE:
+                elementAlpha_ = 1.0f;
+                palette_.evaluate(displayBiome_, elev, isPM, tgtPalette_);
+                curPalette_.lerpToward(tgtPalette_, std::clamp(dt * 10.0f, 0.0f, 1.0f));
+                break;
+            case WeatherTransPhase::FADE_OUT:
+                transT_ = std::min(1.0f, transT_ + dt / kFadeOutDur);
+                elementAlpha_ = 1.0f - smoothstepF(0.0f, 1.0f, transT_);
+                palette_.evaluate(displayBiome_, elev, isPM, tgtPalette_);
+                curPalette_.lerpToward(tgtPalette_, std::clamp(dt * 10.0f, 0.0f, 1.0f));
+                if (transT_ >= 1.0f) {
+                    elementAlpha_ = 0.0f;
+                    transStartPalette_.copyFrom(curPalette_);
+                    transPhase_ = WeatherTransPhase::GRADIENT_LERP;
+                    transT_ = 0.0f;
+                }
+                break;
+            case WeatherTransPhase::GRADIENT_LERP:
+                elementAlpha_ = 0.0f;
+                transT_ = std::min(1.0f, transT_ + dt / kGradientDur);
+                palette_.evaluate(targetBiome_, elev, isPM, tgtPalette_);
+                SkyPaletteEngine::lerpPaletteLab(transStartPalette_, tgtPalette_,
+                                                 smoothstepF(0.0f, 1.0f, transT_), curPalette_);
+                if (transT_ >= 1.0f) {
+                    curPalette_.copyFrom(tgtPalette_);
+                    displayBiome_ = targetBiome_;
+                    if (isEmptyBiome(displayBiome_)) {
+                        transPhase_ = WeatherTransPhase::IDLE;
+                        elementAlpha_ = 1.0f;
+                        transT_ = 0.0f;
+                    } else {
+                        transPhase_ = WeatherTransPhase::FADE_IN;
+                        transT_ = 0.0f;
+                        elementAlpha_ = 0.0f;
+                    }
+                }
+                break;
+            case WeatherTransPhase::FADE_IN:
+                transT_ = std::min(1.0f, transT_ + dt / kFadeInDur);
+                elementAlpha_ = smoothstepF(0.0f, 1.0f, transT_);
+                palette_.evaluate(displayBiome_, elev, isPM, tgtPalette_);
+                curPalette_.lerpToward(tgtPalette_, std::clamp(dt * 10.0f, 0.0f, 1.0f));
+                if (transT_ >= 1.0f) {
+                    transPhase_ = WeatherTransPhase::IDLE;
+                    elementAlpha_ = 1.0f;
+                    transT_ = 0.0f;
+                }
+                break;
+        }
     }
 
     int targetIdx = (regime == "ALTOSTRATUS") ? 1
@@ -1850,82 +1935,85 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
     float moonY = 0.31f - 0.235f * std::sin(nightT * PI_F);
 
     bool paused = snapWeather_.paused;
-    if (biome == "LOADING" || biome == "TERMINATED") {
-        // Calm stock blue gradient only
-    } else if (biome == "NORMAL") {
-        if (starFade > 0.02f) buildStars(starFade, 0.92f, twilightFactor);
-        if (elev <= -6.0f) buildShootingStars(dt, paused, 0.18f);
-        if (moonFade > 0.02f) {
-            const auto& mTex = texMoonCrescent_.valid() ? texMoonCrescent_ : texMoonFull_;
-            queueMoon(moonX, moonY, 0.30f, 0.04f + 0.10f * nightFactor,
-                      1.0f, 0.98f, 0.94f, mTex, std::clamp(moonFade * 0.96f, 0.0f, 0.96f));
+    if (elementAlpha_ > 0.004f) {
+        const std::string& activeBiome = displayBiome_;
+        if (activeBiome == "LOADING" || activeBiome == "TERMINATED") {
+            // Calm stock blue gradient only
+        } else if (activeBiome == "NORMAL") {
+            if (starFade > 0.02f) buildStars(starFade, 0.92f, twilightFactor);
+            if (elev <= -6.0f) buildShootingStars(dt, paused, 0.18f);
+            if (moonFade > 0.02f) {
+                const auto& mTex = texMoonCrescent_.valid() ? texMoonCrescent_ : texMoonFull_;
+                queueMoon(moonX, moonY, 0.30f, 0.04f + 0.10f * nightFactor,
+                          1.0f, 0.98f, 0.94f, mTex, std::clamp(moonFade * 0.96f, 0.0f, 0.96f));
+            }
+            if (sunAlpha > 0.01f) buildSunRig(false, isPM, elev, sunAlpha, curSolarDeg_, false);
+            buildSkyCloudRegime(dt, paused, lerpF(0.92f, 0.48f, nightFactor),
+                                nightFactor, twilightFactor, isPM, lerpF(1.0f, 0.72f, nightFactor), curSolarDeg_);
+        } else if (activeBiome == "WINDY") {
+            if (starFade > 0.02f) buildStars(starFade * 0.95f, 0.88f, twilightFactor);
+            if (moonFade > 0.02f) {
+                const auto& mTex = texMoonCrescent_.valid() ? texMoonCrescent_ : texMoonFull_;
+                queueMoon(moonX, moonY, 0.30f, 0.04f + 0.10f * nightFactor,
+                          0.95f, 0.96f, 1.0f, mTex, std::clamp(moonFade * 0.96f, 0.0f, 0.96f));
+            }
+            if (sunAlpha > 0.01f) buildSunRig(false, isPM, elev, sunAlpha * 0.96f, curSolarDeg_, false);
+            buildSkyCloudRegime(dt, paused, lerpF(0.94f, 0.64f, nightFactor),
+                                nightFactor, twilightFactor, isPM, 2.6f, curSolarDeg_);
+            buildWindRibbons(dt, paused, lerpF(1.0f, 0.88f, nightFactor),
+                             lerpF(1.0f, 0.93f, nightFactor), 1.0f, lerpF(1.0f, 0.85f, nightFactor));
+        } else if (activeBiome == "RAINY") {
+            float nm = lerpF(1.0f, 0.36f, nightFactor);
+            float rShd[3] = {0.24f * nm, 0.29f * nm, 0.37f * nm};
+            float rMid[3] = {0.45f * nm, 0.50f * nm, 0.59f * nm};
+            float rSun[3] = {std::min(1.0f, 0.78f * nm + 0.10f * twilightFactor), 0.82f * nm, 0.89f * nm};
+            float rRim[3] = {std::min(1.0f, 0.86f * nm + 0.12f * twilightFactor), 0.90f * nm, 0.95f * nm};
+            if (!cumulonimbusS_.empty()) {
+                buildCloudBlanket(cumulonimbusS_, 0.16f, 0.46f, 0.010f, 0.84f, rShd, rMid, rSun, rRim, -0.15f, 0.88f, 0.32f, 0.0f);
+            }
+            buildCloudBlanket(stratusBlanket_, 0.13f, 0.36f, 0.014f, 0.72f, rShd, rMid, rSun, rRim, -0.15f, 0.88f, 0.32f, 0.0f);
+            buildStormClouds(dt, paused, nimboL_, cumulusM_, rShd, rMid, rSun, rRim, -0.15f, 0.88f, 0.32f, 0.0f, 0.82f);
+            buildRainMistShafts(lerpF(0.18f, 0.07f, nightFactor));
+            buildRain(dt, paused);
+        } else if (activeBiome == "SNOWY") {
+            float nm = lerpF(1.0f, 0.36f, nightFactor);
+            float sShd[3] = {0.44f * nm, 0.54f * nm, 0.68f * nm};
+            float sMid[3] = {0.64f * nm, 0.73f * nm, 0.84f * nm};
+            float sSun[3] = {0.90f * nm, 0.94f * nm, 0.98f * nm};
+            float sRim[3] = {
+                std::min(1.0f, 0.95f * nm + 0.05f * twilightFactor),
+                0.97f * nm,
+                std::clamp(1.00f * nm - 0.06f * twilightFactor, 0.0f, 1.0f),
+            };
+            buildCloudBlanket(altoBlanket_, 0.19f, 0.44f, 0.008f, 0.80f, sShd, sMid, sSun, sRim, -0.10f, 0.86f, 0.35f, 0.45f);
+            buildStormClouds(dt, paused, altoL_, nimboL_, sShd, sMid, sSun, sRim, -0.10f, 0.86f, 0.35f, 0.30f, 0.76f);
+            buildSnow(dt, paused);
+        } else if (activeBiome == "SAND STORM" || activeBiome == "SANDSTORM") {
+            buildSandstormSheets(dt, paused, nightFactor, twilightFactor);
+            buildDustGrains(dt, paused, nightFactor);
+        } else if (activeBiome == "HELL") {
+            buildHellClouds(dt, paused);
+            buildRisingMotes(dt, paused, 1.0f, 0.82f, 0.22f, 1.0f);
+        } else if (activeBiome == "STARFALL") {
+            buildNebula(0.18f, 0.40f, 1.0f, 0.28f);
+            buildStars(1.4f, 1.0f);
+            buildShootingStars(dt, paused, 0.65f);
+            queueMoon(0.76f, 0.16f, 0.40f, 0.16f, 0.88f, 0.94f, 1.0f, texMoonFull_);
+        } else if (activeBiome == "CORRUPTION") {
+            buildCorruptionClouds(dt, paused);
+            buildWindRibbons(dt, paused, 0.82f, 0.54f, 1.0f, 1.10f);
+            buildRisingMotes(dt, paused, 0.80f, 0.42f, 1.0f, 0.70f);
+        } else if (activeBiome == "NULL") {
+            buildNullMist(dt, paused);
+        } else if (activeBiome == "HEAVEN") {
+            buildSunRig(true, false, 28.0f, 1.0f, 56.0f, true);
+            buildHeavenClouds(dt, paused);
+            buildRisingMotes(dt, paused, 1.0f, 0.95f, 0.72f, 0.85f);
+        } else if (activeBiome == "GLITCHED") {
+            buildGlitchClouds(dt, paused);
+        } else {
+            buildRisingMotes(dt, paused, 1.0f, 1.0f, 1.0f, 0.22f);
         }
-        if (sunAlpha > 0.01f) buildSunRig(false, isPM, elev, sunAlpha, curSolarDeg_, false);
-        buildSkyCloudRegime(dt, paused, lerpF(0.92f, 0.48f, nightFactor),
-                            nightFactor, twilightFactor, isPM, lerpF(1.0f, 0.72f, nightFactor), curSolarDeg_);
-    } else if (biome == "WINDY") {
-        if (starFade > 0.02f) buildStars(starFade * 0.95f, 0.88f, twilightFactor);
-        if (moonFade > 0.02f) {
-            const auto& mTex = texMoonCrescent_.valid() ? texMoonCrescent_ : texMoonFull_;
-            queueMoon(moonX, moonY, 0.30f, 0.04f + 0.10f * nightFactor,
-                      0.95f, 0.96f, 1.0f, mTex, std::clamp(moonFade * 0.96f, 0.0f, 0.96f));
-        }
-        if (sunAlpha > 0.01f) buildSunRig(false, isPM, elev, sunAlpha * 0.96f, curSolarDeg_, false);
-        buildSkyCloudRegime(dt, paused, lerpF(0.94f, 0.64f, nightFactor),
-                            nightFactor, twilightFactor, isPM, 2.6f, curSolarDeg_);
-        buildWindRibbons(dt, paused, lerpF(1.0f, 0.88f, nightFactor),
-                         lerpF(1.0f, 0.93f, nightFactor), 1.0f, lerpF(1.0f, 0.85f, nightFactor));
-    } else if (biome == "RAINY") {
-        float nm = lerpF(1.0f, 0.36f, nightFactor);
-        float rShd[3] = {0.24f * nm, 0.29f * nm, 0.37f * nm};
-        float rMid[3] = {0.45f * nm, 0.50f * nm, 0.59f * nm};
-        float rSun[3] = {std::min(1.0f, 0.78f * nm + 0.10f * twilightFactor), 0.82f * nm, 0.89f * nm};
-        float rRim[3] = {std::min(1.0f, 0.86f * nm + 0.12f * twilightFactor), 0.90f * nm, 0.95f * nm};
-        if (!cumulonimbusS_.empty()) {
-            buildCloudBlanket(cumulonimbusS_, 0.16f, 0.46f, 0.010f, 0.84f, rShd, rMid, rSun, rRim, -0.15f, 0.88f, 0.32f, 0.0f);
-        }
-        buildCloudBlanket(stratusBlanket_, 0.13f, 0.36f, 0.014f, 0.72f, rShd, rMid, rSun, rRim, -0.15f, 0.88f, 0.32f, 0.0f);
-        buildStormClouds(dt, paused, nimboL_, cumulusM_, rShd, rMid, rSun, rRim, -0.15f, 0.88f, 0.32f, 0.0f, 0.82f);
-        buildRainMistShafts(lerpF(0.18f, 0.07f, nightFactor));
-        buildRain(dt, paused);
-    } else if (biome == "SNOWY") {
-        float nm = lerpF(1.0f, 0.36f, nightFactor);
-        float sShd[3] = {0.44f * nm, 0.54f * nm, 0.68f * nm};
-        float sMid[3] = {0.64f * nm, 0.73f * nm, 0.84f * nm};
-        float sSun[3] = {0.90f * nm, 0.94f * nm, 0.98f * nm};
-        float sRim[3] = {
-            std::min(1.0f, 0.95f * nm + 0.05f * twilightFactor),
-            0.97f * nm,
-            std::clamp(1.00f * nm - 0.06f * twilightFactor, 0.0f, 1.0f),
-        };
-        buildCloudBlanket(altoBlanket_, 0.19f, 0.44f, 0.008f, 0.80f, sShd, sMid, sSun, sRim, -0.10f, 0.86f, 0.35f, 0.45f);
-        buildStormClouds(dt, paused, altoL_, nimboL_, sShd, sMid, sSun, sRim, -0.10f, 0.86f, 0.35f, 0.30f, 0.76f);
-        buildSnow(dt, paused);
-    } else if (biome == "SAND STORM" || biome == "SANDSTORM") {
-        buildSandstormSheets(dt, paused, nightFactor, twilightFactor);
-        buildDustGrains(dt, paused, nightFactor);
-    } else if (biome == "HELL") {
-        buildHellClouds(dt, paused);
-        buildRisingMotes(dt, paused, 1.0f, 0.82f, 0.22f, 1.0f);
-    } else if (biome == "STARFALL") {
-        buildNebula(0.18f, 0.40f, 1.0f, 0.28f);
-        buildStars(1.4f, 1.0f);
-        buildShootingStars(dt, paused, 0.65f);
-        queueMoon(0.76f, 0.16f, 0.40f, 0.16f, 0.88f, 0.94f, 1.0f, texMoonFull_);
-    } else if (biome == "CORRUPTION") {
-        buildCorruptionClouds(dt, paused);
-        buildWindRibbons(dt, paused, 0.82f, 0.54f, 1.0f, 1.10f);
-        buildRisingMotes(dt, paused, 0.80f, 0.42f, 1.0f, 0.70f);
-    } else if (biome == "NULL") {
-        buildNullMist(dt, paused);
-    } else if (biome == "HEAVEN") {
-        buildSunRig(true, false, 28.0f, 1.0f, 56.0f, true);
-        buildHeavenClouds(dt, paused);
-        buildRisingMotes(dt, paused, 1.0f, 0.95f, 0.72f, 0.85f);
-    } else if (biome == "GLITCHED") {
-        buildGlitchClouds(dt, paused);
-    } else {
-        buildRisingMotes(dt, paused, 1.0f, 1.0f, 1.0f, 0.22f);
     }
 
     // Upload per-frame SSBOs directly to persistently mapped memory
@@ -1990,7 +2078,7 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
         SkyPushConstants skyPc{};
         skyPc.topColor_midStop = {curPalette_.top[0], curPalette_.top[1], curPalette_.top[2], curPalette_.midStop};
         skyPc.midColor_time = {curPalette_.mid[0], curPalette_.mid[1], curPalette_.mid[2], timeSec_};
-        skyPc.botColor_glitch = {curPalette_.bot[0], curPalette_.bot[1], curPalette_.bot[2], (biome == "GLITCHED") ? 1.0f : 0.0f};
+        skyPc.botColor_glitch = {curPalette_.bot[0], curPalette_.bot[1], curPalette_.bot[2], (displayBiome_ == "GLITCHED") ? elementAlpha_ : 0.0f};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipe_);
         vkCmdPushConstants(cmd, skyLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(skyPc), &skyPc);
         vkCmdDraw(cmd, 3, 1, 0, 0);

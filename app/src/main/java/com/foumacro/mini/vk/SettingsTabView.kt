@@ -356,7 +356,7 @@ class SettingsTabView(
             ),
         )
 
-        val versionTv = makeText("FouMacro mini v1.0 - Vulkan 1.1", 12f, fontRegular, Color.argb(176, 255, 255, 255)).apply {
+        val versionTv = makeText("FouMacro mini 1.1 - Vulkan 1.1", 12f, fontRegular, Color.argb(176, 255, 255, 255)).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
             isClickable = true

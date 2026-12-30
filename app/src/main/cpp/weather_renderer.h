@@ -217,13 +217,19 @@ private:
     float rand01() { return dist01_(rng_); }
     int randInt(int n) { return (n <= 0) ? 0 : static_cast<int>(rng_() % static_cast<uint32_t>(n)); }
 
+    enum class WeatherTransPhase { IDLE, FADE_OUT, GRADIENT_LERP, FADE_IN };
+
     PaletteResult curPalette_;
     PaletteResult tgtPalette_;
+    PaletteResult transStartPalette_;
     bool paletteInit_ = false;
     float curSolarDeg_ = 56.0f;
     bool solarInit_ = false;
-    std::string lastBiome_;
-    float biomeBlendTimer_ = 0.0f;
+    std::string displayBiome_ = "NORMAL";
+    std::string targetBiome_ = "NORMAL";
+    WeatherTransPhase transPhase_ = WeatherTransPhase::IDLE;
+    float transT_ = 0.0f;
+    float elementAlpha_ = 1.0f;
     float regimeWeights_[4] = {1.0f, 0.0f, 0.0f, 0.0f};
     float timeSec_ = 0.0f;
     float blanketScroll_ = 0.0f;
