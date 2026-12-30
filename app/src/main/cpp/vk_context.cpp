@@ -15,7 +15,7 @@ namespace fmvk {
 bool VkContext::initDevice() {
     VkApplicationInfo appInfo{};
     appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    appInfo.pApplicationName = "FouMacro mini VK";
+    appInfo.pApplicationName = "FouMacro mini";
     appInfo.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
     appInfo.pEngineName = "FouMacroVK";
     appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);

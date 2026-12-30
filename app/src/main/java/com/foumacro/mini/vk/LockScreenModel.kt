@@ -233,7 +233,7 @@ object LockScreenModel {
     }
 
     private val SOLS_CLOCK_RE = Regex("\\b([0-2]?\\d)\\s*[:.;]\\s*([0-5]\\d)(?:\\s*(am|pm))?\\b", RegexOption.IGNORE_CASE)
-    private val SOLS_OCR_O_RE = Regex("(?<![A-Za-z])[Oo](?=\\d|[:.;])|(?<=\\d)[:.;][Oo](?=\\d)|(?<=[:.;]\\d)[Oo](?![A-Za-z])")
+    private val SOLS_OCR_O_RE = Regex("(?<![A-Za-z])[Oo](?=\\d|[:.;])|(?<=\\d[:.;])[Oo](?=\\d)|(?<=[:.;]\\d)[Oo](?![A-Za-z])")
 
     /** Parse Sol's RNG HUD clock string ('HH:MM', optional AM/PM, tolerating OCR O->0) to minutes 0..1439. */
     fun parseGameClockMinutes(raw: String?): Int? {
@@ -257,6 +257,12 @@ object LockScreenModel {
         while (u >= 270f) u -= 360f
         while (u < -90f) u += 360f
         return u
+    }
+
+    /** Convert continuous fractional Sol's RNG minutes [0, 1440) to unwrapped solar angle [-90, 270). */
+    fun unwrappedDegFromExactMinutes(mins: Double): Float {
+        val m = ((mins % 1440.0) + 1440.0) % 1440.0
+        return wrapSolarDeg(((m / 60.0 - 6.0) * 15.0).toFloat())
     }
 
     /** Convert minutes of day (0..1439) to unwrapped solar angle: 00:00->-90, 06:00->0, 12:00->90, 18:00->180. */

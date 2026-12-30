@@ -244,7 +244,7 @@ object FouMacroApi {
         url: String,
         localUrl: String = "",
         code: String,
-        deviceName: String = "FouMacro mini VK",
+        deviceName: String = "FouMacro mini",
         onResult: (Result<PairConfig>) -> Unit,
     ) {
         runAsync({

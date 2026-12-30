@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -97,7 +98,24 @@ class MainActivity : AppCompatActivity() {
     private var cycleSolarDeg = 56f
     private var lastPushedCycleDeg = Float.NaN
     private var lastCyclePhase = ""
-    private var welcomeClockAccumSec = 0
+    private var welcomeClockAccumMs = 0L
+
+    // Real-time monotonic anchors (anti-jump smoothing for durations & 5 min/s Sol's RNG clock)
+    private var liveAnchorMs = 0L
+    private var anchorRunningS = 0.0
+    private var anchorWorkingS = 0.0
+    private var anchorBiomeElapsedS = 0.0
+    private var anchorBiomeRemainingS = 0.0
+    private var anchorHasBiomeDuration = false
+    private var anchorClockMins = Double.NaN
+    private var lastDisplayedRunningS = -1L
+    private var lastDisplayedWorkingS = -1L
+    private var lastDisplayedBiomeElapsedS = -1L
+    private var lastDisplayedBiomeRemainingS = -1L
+    private var lastDisplayedClock = ""
+    private var lastDisplayedPhase = ""
+    private var lastStatsUpdateMs = 0L
+    private var lastSolarPushMs = 0L
 
     // Springs
     private val editSpring = SpringValue.smooth(0f)
@@ -120,66 +138,234 @@ class MainActivity : AppCompatActivity() {
         qrScannerView.setPermissionGranted(granted)
     }
 
+    private fun resolveSolarMinutes(st: MacroStatus): Double {
+        val parsed = LockScreenModel.parseGameClockMinutes(st.gameClock)
+        if (parsed != null) return parsed.toDouble()
+        if (!st.solarDeg.isNaN() && st.solarDeg.isFinite()) {
+            val unwrapped = if (st.solarPm) 180f - st.solarDeg else st.solarDeg
+            val mins = ((unwrapped / 15.0) + 6.0) * 60.0
+            return ((mins % 1440.0) + 1440.0) % 1440.0
+        }
+        return Double.NaN
+    }
+
+    private fun applyPolledStatus(st: MacroStatus) {
+        val nowMs = SystemClock.elapsedRealtime()
+        val prev = status
+        val hadAnchor = liveAnchorMs > 0L
+        val dtS = if (hadAnchor) ((nowMs - liveAnchorMs).coerceAtLeast(0L)) / 1000.0 else 0.0
+        val sameRunning = hadAnchor && prev.state == "running" && st.state == "running"
+        val sameBiome = sameRunning && prev.biome.equals(st.biome, ignoreCase = true)
+
+        val nextRunning = if (sameRunning) {
+            val live = anchorRunningS + dtS
+            val srv = st.runningS.toDouble()
+            if (kotlin.math.abs(srv - live) <= 2.5) kotlin.math.max(live, live + (srv - live) * 0.25) else srv
+        } else {
+            st.runningS.toDouble()
+        }
+
+        val nextWorking = if (sameRunning) {
+            val live = anchorWorkingS + dtS
+            val srv = st.report.workingS.toDouble()
+            if (kotlin.math.abs(srv - live) <= 2.5) kotlin.math.max(live, live + (srv - live) * 0.25) else srv
+        } else {
+            st.report.workingS.toDouble()
+        }
+
+        val nextBiomeElapsed = if (sameBiome) {
+            val live = anchorBiomeElapsedS + dtS
+            val srv = st.biomeElapsedS.toDouble()
+            if (kotlin.math.abs(srv - live) <= 2.5) kotlin.math.max(live, live + (srv - live) * 0.25) else srv
+        } else {
+            st.biomeElapsedS.toDouble()
+        }
+
+        val hasRem = st.biomeRemainingS > 0L
+        val nextBiomeRemaining = if (sameBiome && anchorHasBiomeDuration && hasRem) {
+            val live = (anchorBiomeRemainingS - dtS).coerceAtLeast(0.0)
+            val srv = st.biomeRemainingS.toDouble()
+            if (kotlin.math.abs(srv - live) <= 2.5) kotlin.math.min(live, live + (srv - live) * 0.25).coerceAtLeast(0.0) else srv
+        } else {
+            st.biomeRemainingS.toDouble()
+        }
+
+        val srvClockMins = resolveSolarMinutes(st)
+        val nextClockMins = if (!srvClockMins.isNaN() && hadAnchor && !anchorClockMins.isNaN() &&
+            prev.state == "running" && st.state == "running"
+        ) {
+            val liveMins = ((anchorClockMins + dtS * SOLS_MINS_PER_REAL_S) % 1440.0 + 1440.0) % 1440.0
+            var dMins = srvClockMins - liveMins
+            while (dMins > 720.0) dMins -= 1440.0
+            while (dMins <= -720.0) dMins += 1440.0
+            if (kotlin.math.abs(dMins) <= 10.0) {
+                ((liveMins + dMins.coerceAtLeast(0.0) * 0.25) % 1440.0 + 1440.0) % 1440.0
+            } else {
+                srvClockMins
+            }
+        } else {
+            srvClockMins
+        }
+
+        liveAnchorMs = nowMs
+        anchorRunningS = nextRunning
+        anchorWorkingS = nextWorking
+        anchorBiomeElapsedS = nextBiomeElapsed
+        anchorBiomeRemainingS = nextBiomeRemaining
+        anchorHasBiomeDuration = hasRem
+        anchorClockMins = nextClockMins
+
+        val dispClock = if (!nextClockMins.isNaN()) {
+            val m = nextClockMins.toInt() % 1440
+            String.format(Locale.US, "%02d:%02d", m / 60, m % 60)
+        } else {
+            st.gameClock
+        }
+        val dispPhase = if (!nextClockMins.isNaN()) {
+            LockScreenModel.phaseForUnwrappedDeg(LockScreenModel.unwrappedDegFromExactMinutes(nextClockMins))
+        } else {
+            st.gameTime
+        }
+
+        status = st.copy(
+            runningS = nextRunning.toLong(),
+            biomeElapsedS = nextBiomeElapsed.toLong(),
+            biomeRemainingS = nextBiomeRemaining.toLong(),
+            gameClock = dispClock,
+            gameTime = dispPhase,
+            report = st.report.copy(workingS = nextWorking.toLong()),
+        )
+        lastDisplayedRunningS = status.runningS
+        lastDisplayedWorkingS = status.report.workingS
+        lastDisplayedBiomeElapsedS = status.biomeElapsedS
+        lastDisplayedBiomeRemainingS = status.biomeRemainingS
+        lastDisplayedClock = dispClock
+        lastDisplayedPhase = dispPhase
+    }
+
     private val liveTicker = object : Runnable {
         override fun run() {
+            val nowMs = SystemClock.elapsedRealtime()
             if (appMode == AppMode.WELCOME) {
-                welcomeClockAccumSec++
-                if (welcomeClockAccumSec >= 10) {
-                    welcomeClockAccumSec = 0
+                if (nowMs - welcomeClockAccumMs >= 10_000L) {
+                    welcomeClockAccumMs = nowMs
                     syncWeatherToVulkan()
                 }
             }
-            if (appMode == AppMode.DEMO && status.state == "running") {
-                val rep = status.report
+
+            if (appMode == AppMode.PAIRED && online && liveAnchorMs > 0L) {
+                val dtS = ((nowMs - liveAnchorMs).coerceAtLeast(0L)) / 1000.0
+                val isRunning = status.state == "running"
+                val nextRun = if (isRunning) (anchorRunningS + dtS).toLong() else status.runningS
+                val nextWork = if (isRunning) (anchorWorkingS + dtS).toLong() else status.report.workingS
+                val nextBiomeEl = if (isRunning) (anchorBiomeElapsedS + dtS).toLong() else status.biomeElapsedS
+                val nextBiomeRem = if (isRunning && anchorHasBiomeDuration) {
+                    (anchorBiomeRemainingS - dtS).coerceAtLeast(0.0).toLong()
+                } else {
+                    status.biomeRemainingS
+                }
                 var nextClock = status.gameClock
-                var nextTime = status.gameTime
-                if (!preview.enabled) {
-                    val curMins = LockScreenModel.parseGameClockMinutes(status.gameClock) ?: (9 * 60 + 30)
-                    val nextMins = (curMins + 1) % 1440
-                    nextClock = String.format(Locale.US, "%02d:%02d", nextMins / 60, nextMins % 60)
-                    nextTime = LockScreenModel.phaseForUnwrappedDeg(LockScreenModel.unwrappedDegFromMinutes(nextMins))
+                var nextPhase = status.gameTime
+                if (!anchorClockMins.isNaN() && !preview.enabled && status.state != "terminated") {
+                    val liveMins = ((anchorClockMins + dtS * SOLS_MINS_PER_REAL_S) % 1440.0 + 1440.0) % 1440.0
+                    val m = liveMins.toInt() % 1440
+                    nextClock = String.format(Locale.US, "%02d:%02d", m / 60, m % 60)
+                    nextPhase = LockScreenModel.phaseForUnwrappedDeg(LockScreenModel.unwrappedDegFromExactMinutes(liveMins))
                 }
-                val timeChanged = nextClock != status.gameClock || nextTime != status.gameTime
-                status = status.copy(
-                    runningS = status.runningS + 1L,
-                    biomeElapsedS = status.biomeElapsedS + 1L,
-                    gameClock = nextClock,
-                    gameTime = nextTime,
-                    report = rep.copy(workingS = rep.workingS + 1L),
+                val secChanged = nextRun != lastDisplayedRunningS ||
+                    nextWork != lastDisplayedWorkingS ||
+                    nextBiomeEl != lastDisplayedBiomeElapsedS ||
+                    nextBiomeRem != lastDisplayedBiomeRemainingS
+                val timeChanged = nextClock != lastDisplayedClock || nextPhase != lastDisplayedPhase
+                if (secChanged || timeChanged) {
+                    status = status.copy(
+                        runningS = nextRun,
+                        biomeElapsedS = nextBiomeEl,
+                        biomeRemainingS = nextBiomeRem,
+                        gameClock = nextClock,
+                        gameTime = nextPhase,
+                        report = status.report.copy(workingS = nextWork),
+                    )
+                    lastDisplayedRunningS = nextRun
+                    lastDisplayedWorkingS = nextWork
+                    lastDisplayedBiomeElapsedS = nextBiomeEl
+                    lastDisplayedBiomeRemainingS = nextBiomeRem
+                    lastDisplayedClock = nextClock
+                    lastDisplayedPhase = nextPhase
+                    if (timeChanged || nowMs - lastSolarPushMs >= 500L) {
+                        lastSolarPushMs = nowMs
+                        syncWeatherToVulkan()
+                    }
+                    refreshLockScreenUi(rebuildWidgets = !editMode)
+                }
+            } else if (appMode == AppMode.DEMO && status.state == "running") {
+                if (liveAnchorMs <= 0L) {
+                    liveAnchorMs = nowMs
+                    anchorRunningS = status.runningS.toDouble()
+                    anchorWorkingS = status.report.workingS.toDouble()
+                    anchorBiomeElapsedS = status.biomeElapsedS.toDouble()
+                    anchorBiomeRemainingS = status.biomeRemainingS.toDouble()
+                    anchorHasBiomeDuration = status.biomeRemainingS > 0L
+                    anchorClockMins = (LockScreenModel.parseGameClockMinutes(status.gameClock) ?: (9 * 60 + 30)).toDouble()
+                }
+                val dtS = ((nowMs - liveAnchorMs).coerceAtLeast(0L)) / 1000.0
+                val nextRun = (anchorRunningS + dtS).toLong()
+                val nextWork = (anchorWorkingS + dtS).toLong()
+                val nextBiomeEl = (anchorBiomeElapsedS + dtS).toLong()
+                var nextClock = status.gameClock
+                var nextPhase = status.gameTime
+                if (!preview.enabled && !anchorClockMins.isNaN()) {
+                    val liveMins = ((anchorClockMins + dtS * SOLS_MINS_PER_REAL_S) % 1440.0 + 1440.0) % 1440.0
+                    val m = liveMins.toInt() % 1440
+                    nextClock = String.format(Locale.US, "%02d:%02d", m / 60, m % 60)
+                    nextPhase = LockScreenModel.phaseForUnwrappedDeg(LockScreenModel.unwrappedDegFromExactMinutes(liveMins))
+                }
+                val changed = nextRun != lastDisplayedRunningS || nextClock != lastDisplayedClock || nextPhase != lastDisplayedPhase
+                if (changed) {
+                    status = status.copy(
+                        runningS = nextRun,
+                        biomeElapsedS = nextBiomeEl,
+                        gameClock = nextClock,
+                        gameTime = nextPhase,
+                        report = status.report.copy(workingS = nextWork),
+                    )
+                    lastDisplayedRunningS = nextRun
+                    lastDisplayedWorkingS = nextWork
+                    lastDisplayedBiomeElapsedS = nextBiomeEl
+                    lastDisplayedClock = nextClock
+                    lastDisplayedPhase = nextPhase
+                    cloudRollCounter++
+                    if (cloudRollCounter >= 240 && !preview.enabled) {
+                        cloudRollCounter = 0
+                        autoCloudRegime = LockScreenModel.rollWeightedCloudRegime()
+                    }
+                    if (!preview.enabled) syncWeatherToVulkan()
+                    refreshLockScreenUi(rebuildWidgets = !editMode)
+                }
+            }
+
+            // Update live Vulkan stats inside expanded PC Pill header (1 Hz)
+            if (nowMs - lastStatsUpdateMs >= 1000L) {
+                lastStatsUpdateMs = nowMs
+                VulkanWeatherEngine.getStats(statsBuf)
+                val fps = statsBuf[0].toInt()
+                val ms = statsBuf[1]
+                val draws = statsBuf[2].toInt()
+                val prefix = if (appMode == AppMode.DEMO) {
+                    "Demo"
+                } else if (FouMacroApi.isHttpsUrl(FouMacroApi.displayEndpoint(pair))) {
+                    "HTTPS"
+                } else {
+                    "LAN"
+                }
+                lastStatsLine = String.format(
+                    Locale.US, "%s · %d FPS · %.1fms · %d draws · %s",
+                    prefix, fps, ms, draws, VulkanWeatherEngine.getGpuName(),
                 )
-                cloudRollCounter++
-                if (cloudRollCounter >= 240 && !preview.enabled) {
-                    cloudRollCounter = 0
-                    autoCloudRegime = LockScreenModel.rollWeightedCloudRegime()
-                    syncWeatherToVulkan()
-                } else if (timeChanged && !preview.enabled) {
-                    syncWeatherToVulkan()
-                }
+                pcPill.setConnectionDetail(lastStatsLine)
             }
 
-            // Update live Vulkan stats inside expanded PC Pill header
-            VulkanWeatherEngine.getStats(statsBuf)
-            val fps = statsBuf[0].toInt()
-            val ms = statsBuf[1]
-            val draws = statsBuf[2].toInt()
-            val prefix = if (appMode == AppMode.DEMO) {
-                "Demo"
-            } else if (FouMacroApi.isHttpsUrl(FouMacroApi.displayEndpoint(pair))) {
-                "HTTPS"
-            } else {
-                "LAN"
-            }
-            lastStatsLine = String.format(
-                Locale.US, "%s · %d FPS · %.1fms · %d draws · %s",
-                prefix, fps, ms, draws, VulkanWeatherEngine.getGpuName(),
-            )
-            pcPill.setConnectionDetail(lastStatsLine)
-
-            if (appMode == AppMode.DEMO || appMode == AppMode.PAIRED) {
-                val rebuild = (status.state == "running" && !editMode)
-                refreshLockScreenUi(rebuildWidgets = rebuild)
-            }
-            uiHandler.postDelayed(this, 1000L)
+            uiHandler.postDelayed(this, 250L)
         }
     }
 
@@ -190,7 +376,7 @@ class MainActivity : AppCompatActivity() {
                 FouMacroApi.fetchStatus(activePair) { res ->
                     if (appMode != AppMode.PAIRED || pair != activePair) return@fetchStatus
                     res.onSuccess { st ->
-                        status = st
+                        applyPolledStatus(st)
                         online = true
                         apiError = ""
                         syncWeatherToVulkan()
@@ -893,7 +1079,7 @@ class MainActivity : AppCompatActivity() {
         FouMacroApi.fetchStatus(activePair) { res ->
             if (pair != activePair) return@fetchStatus
             res.onSuccess { st ->
-                status = st
+                applyPolledStatus(st)
                 online = true
                 apiError = ""
                 syncWeatherToVulkan()
@@ -1206,12 +1392,18 @@ class MainActivity : AppCompatActivity() {
             preview.enabled && preview.autoCycle -> cycleSolarDeg
             preview.enabled -> LockScreenModel.elevationForTimeMode(preview.timeMode)
             !ctx.isTerminated -> {
-                val parsedClockDeg = LockScreenModel.parseGameClockToUnwrappedDeg(status.gameClock)
-                when {
-                    !parsedClockDeg.isNaN() -> parsedClockDeg
-                    !status.solarDeg.isNaN() ->
-                        if (status.solarPm) 180f - status.solarDeg else status.solarDeg
-                    else -> Float.NaN
+                if (!anchorClockMins.isNaN() && liveAnchorMs > 0L) {
+                    val dtS = ((SystemClock.elapsedRealtime() - liveAnchorMs).coerceAtLeast(0L)) / 1000.0
+                    val liveMins = ((anchorClockMins + dtS * SOLS_MINS_PER_REAL_S) % 1440.0 + 1440.0) % 1440.0
+                    LockScreenModel.unwrappedDegFromExactMinutes(liveMins)
+                } else {
+                    val parsedClockDeg = LockScreenModel.parseGameClockToUnwrappedDeg(status.gameClock)
+                    when {
+                        !parsedClockDeg.isNaN() -> parsedClockDeg
+                        !status.solarDeg.isNaN() ->
+                            if (status.solarPm) 180f - status.solarDeg else status.solarDeg
+                        else -> Float.NaN
+                    }
                 }
             }
             else -> 56f
@@ -1359,5 +1551,9 @@ class MainActivity : AppCompatActivity() {
         qrScannerView.stopCamera()
         VulkanWeatherEngine.destroy()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val SOLS_MINS_PER_REAL_S = 5.0
     }
 }

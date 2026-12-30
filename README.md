@@ -2,7 +2,8 @@
 
 Native **Kotlin + C++20 NDK Vulkan 1.1** Android companion app for [FouMacro](https://github.com/AnemoSkye/FouMacro).
 
-## Features (FouMacro mini 1.1)
+## Features (FouMacro mini 1.11)
+- **Real-Time Clock & Anti-Jump Durations** — Advances Sol's RNG time smoothly at `5 min / real second` from the last OCR anchor and eliminates polling jumps on session, working, and biome timers.
 - **Sequenced Weather Transitions** — Smooth 4-stage biome transitions: previous clouds and particles fade out, sky gradient morphs cleanly in CIE L\*a\*b\*, and the next biome's clouds and particles fade in.
 - **Live Vulkan 1.1 Weather Engine** — 6-way lightmap volumetric clouds, real-time sky palettes in CIE L\*a\*b\*, sun/moon horizon-to-horizon orbital arcs, optical rotating lens flare & rays, rain splashes, snow, wind ribbons, and custom shader biomes (Hell, Starfall, Corruption, Heaven, Null, Glitched).
 - **Real-Time Day/Night Cycle** — Follows local real-world time on the setup screen and syncs smoothly with Sol's RNG's in-game clock when paired.
