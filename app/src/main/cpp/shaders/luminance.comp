@@ -1,0 +1,58 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uBlurTex;
+layout(set = 0, binding = 1, std430) writeonly buffer LumOut {
+    vec4 lumData; // x = avgLum, y = clockLum
+} uOut;
+
+shared float sAvg[64];
+shared float sClock[64];
+shared float sClockCnt[64];
+
+void main() {
+    uint tid = gl_LocalInvocationIndex;
+    uint gx = gl_LocalInvocationID.x; // 0..7
+    uint gy = gl_LocalInvocationID.y; // 0..7
+
+    float sumAvg = 0.0;
+    float sumClk = 0.0;
+    float cntClk = 0.0;
+
+    // 16x32 strided grid (2 x 4 samples per thread across 64 threads = 512 samples)
+    for (uint sy = 0u; sy < 4u; ++sy) {
+        float v = (float(gy + sy * 8u) + 0.5) / 32.0;
+        bool inClock = (v >= 0.18 && v <= 0.48);
+        for (uint sx = 0u; sx < 2u; ++sx) {
+            float u = (float(gx + sx * 8u) + 0.5) / 16.0;
+            vec3 rgb = texture(uBlurTex, vec2(u, v)).rgb;
+            float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+            sumAvg += lum;
+            if (inClock) {
+                sumClk += lum;
+                cntClk += 1.0;
+            }
+        }
+    }
+
+    sAvg[tid] = sumAvg;
+    sClock[tid] = sumClk;
+    sClockCnt[tid] = cntClk;
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) {
+            sAvg[tid] += sAvg[tid + stride];
+            sClock[tid] += sClock[tid + stride];
+            sClockCnt[tid] += sClockCnt[tid + stride];
+        }
+        barrier();
+    }
+
+    if (tid == 0u) {
+        float avgLum = sAvg[0] / 512.0;
+        float clkLum = (sClockCnt[0] > 0.5) ? (sClock[0] / sClockCnt[0]) : avgLum;
+        uOut.lumData = vec4(avgLum, clkLum, 0.0, 0.0);
+    }
+}

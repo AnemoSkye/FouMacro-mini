@@ -1,0 +1,32 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrcTex;
+layout(set = 0, binding = 1, rgba8) writeonly uniform mediump image2D uDstImg;
+
+layout(push_constant) uniform BlurPC {
+    vec2 invDstSize;
+    vec2 direction;
+    float stepScale;
+    int dstW;
+    int dstH;
+    float pad;
+} pc;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= pc.dstW || gid.y >= pc.dstH) return;
+
+    vec2 uv = (vec2(gid) + 0.5) * pc.invDstSize;
+    vec2 off1 = pc.direction * (1.3846153846 * pc.stepScale);
+    vec2 off2 = pc.direction * (3.2307692308 * pc.stepScale);
+
+    mediump vec4 sum = texture(uSrcTex, uv) * 0.2270270270;
+    sum += texture(uSrcTex, uv + off1) * 0.3162162162;
+    sum += texture(uSrcTex, uv - off1) * 0.3162162162;
+    sum += texture(uSrcTex, uv + off2) * 0.0702702703;
+    sum += texture(uSrcTex, uv - off2) * 0.0702702703;
+
+    imageStore(uDstImg, gid, clamp(sum, 0.0, 1.0));
+}
