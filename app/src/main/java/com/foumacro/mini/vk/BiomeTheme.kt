@@ -93,7 +93,7 @@ object BiomeTheme {
                 clockOverlayStrength = 0.74f,
             )
 
-            bKey == "HELL" || bKey == "BLOOD RAIN" || bKey == "PUMPKIN MOON" -> BiomeGlassTheme(
+            bKey == "HELL" || bKey == "BLOOD RAIN" || bKey == "PUMPKIN MOON" || bKey == "SINGULARITY" -> BiomeGlassTheme(
                 isBrightSky = false,
                 cardTint = rgba(38, 14, 12, 0.34f),
                 cardBorder = rgba(255, 224, 196, 0.24f),
@@ -112,7 +112,64 @@ object BiomeTheme {
                 clockOverlayStrength = 0.88f,
             )
 
-            bKey == "CORRUPTION" || bKey == "SINGULARITY" || bKey == "DREAMSPACE" -> BiomeGlassTheme(
+            bKey == "DREAMSPACE" -> BiomeGlassTheme(
+                isBrightSky = true,
+                cardTint = rgba(92, 32, 68, 0.32f),
+                cardBorder = rgba(255, 240, 248, 0.42f),
+                pillTint = rgba(98, 34, 72, 0.36f),
+                pillBorder = rgba(255, 240, 248, 0.42f),
+                navTint = rgba(112, 42, 84, 0.44f),
+                navBorder = rgba(255, 240, 248, 0.40f),
+                navActivePill = rgba(255, 255, 255, 0.28f),
+                fabTint = rgba(98, 34, 72, 0.42f),
+                fabBorder = rgba(255, 240, 248, 0.42f),
+                fabTerminateTint = rgba(145, 32, 52, 0.44f),
+                fabTerminateBorder = rgba(255, 185, 200, 0.38f),
+                edgeTint = rgba(92, 34, 68, 0.34f),
+                clockTint = Color.parseColor("#5B1A43"),
+                subtitleTint = Color.parseColor("#4E153A"),
+                clockOverlayStrength = 0.78f,
+            )
+
+            bKey == "AURORA" || bKey == "LOST FOREST" -> BiomeGlassTheme(
+                isBrightSky = false,
+                cardTint = rgba(10, 32, 28, 0.34f),
+                cardBorder = rgba(190, 255, 232, 0.24f),
+                pillTint = rgba(10, 34, 30, 0.38f),
+                pillBorder = rgba(190, 255, 232, 0.26f),
+                navTint = rgba(14, 44, 38, 0.46f),
+                navBorder = rgba(190, 255, 232, 0.32f),
+                navActivePill = rgba(195, 255, 235, 0.24f),
+                fabTint = rgba(14, 40, 36, 0.42f),
+                fabBorder = rgba(195, 255, 236, 0.28f),
+                fabTerminateTint = rgba(132, 30, 42, 0.42f),
+                fabTerminateBorder = rgba(255, 165, 178, 0.30f),
+                edgeTint = rgba(8, 24, 22, 0.42f),
+                clockTint = Color.parseColor("#E2FFF4"),
+                subtitleTint = Color.parseColor("#F0FFF9"),
+                clockOverlayStrength = 0.88f,
+            )
+
+            bKey == "CYBERSPACE" -> BiomeGlassTheme(
+                isBrightSky = false,
+                cardTint = rgba(8, 24, 52, 0.36f),
+                cardBorder = rgba(145, 218, 255, 0.26f),
+                pillTint = rgba(10, 28, 58, 0.40f),
+                pillBorder = rgba(145, 218, 255, 0.28f),
+                navTint = rgba(14, 36, 72, 0.48f),
+                navBorder = rgba(145, 218, 255, 0.34f),
+                navActivePill = rgba(160, 224, 255, 0.24f),
+                fabTint = rgba(12, 32, 66, 0.42f),
+                fabBorder = rgba(155, 222, 255, 0.30f),
+                fabTerminateTint = rgba(132, 30, 46, 0.42f),
+                fabTerminateBorder = rgba(255, 165, 180, 0.30f),
+                edgeTint = rgba(6, 18, 40, 0.44f),
+                clockTint = Color.parseColor("#D8F4FF"),
+                subtitleTint = Color.parseColor("#ECF9FF"),
+                clockOverlayStrength = 0.88f,
+            )
+
+            bKey == "CORRUPTION" -> BiomeGlassTheme(
                 isBrightSky = false,
                 cardTint = rgba(28, 16, 44, 0.32f),
                 cardBorder = rgba(240, 222, 255, 0.24f),

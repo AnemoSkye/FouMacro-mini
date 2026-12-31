@@ -127,22 +127,23 @@ object LockScreenModel {
         BiomeGroup(
             "Custom Shaders",
             listOf(
+                BiomeItem("AURORA", "Aurora", Color.parseColor("#2CFF9B")),
                 BiomeItem("HELL", "Hell", Color.parseColor("#FF5500")),
                 BiomeItem("STARFALL", "Starfall", Color.parseColor("#1D4799")),
                 BiomeItem("CORRUPTION", "Corruption", Color.parseColor("#8E44AD")),
                 BiomeItem("NULL", "Null", Color.parseColor("#B4BAC2")),
                 BiomeItem("HEAVEN", "Heaven", Color.parseColor("#FFE89A")),
                 BiomeItem("GLITCHED", "Glitched", Color.parseColor("#3BE37A")),
+                BiomeItem("LOST FOREST", "Lost Forest", Color.parseColor("#2E8B57")),
+                BiomeItem("DREAMSPACE", "Dreamspace", Color.parseColor("#F472B6")),
+                BiomeItem("CYBERSPACE", "Cyberspace", Color.parseColor("#2FD3FF")),
+                BiomeItem("THE RADIANT FOREST", "Radiant Forest", Color.parseColor("#FFF1A8")),
+                BiomeItem("SINGULARITY", "Singularity", Color.parseColor("#FF7A1A")),
             ),
         ),
         BiomeGroup(
             "Gradient Placeholders",
             listOf(
-                BiomeItem("LOST FOREST", "Lost Forest", Color.parseColor("#2E8B57")),
-                BiomeItem("DREAMSPACE", "Dreamspace", Color.parseColor("#E86AF0")),
-                BiomeItem("CYBERSPACE", "Cyberspace", Color.parseColor("#2FD3FF")),
-                BiomeItem("THE RADIANT FOREST", "Radiant Forest", Color.parseColor("#FFF1A8")),
-                BiomeItem("SINGULARITY", "Singularity", Color.parseColor("#7B4BD6")),
                 BiomeItem("GRAVEYARD", "Graveyard", Color.parseColor("#5E6B5A")),
                 BiomeItem("PUMPKIN MOON", "Pumpkin Moon", Color.parseColor("#FF7A1A")),
                 BiomeItem("BLOOD RAIN", "Blood Rain", Color.parseColor("#8B0A1A")),

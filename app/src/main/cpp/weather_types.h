@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <cmath>
+#include <cstring>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -29,9 +31,10 @@ static_assert(sizeof(Vec4) == 16);
 struct alignas(16) SkyPushConstants {
     Vec4 topColor_midStop;
     Vec4 midColor_time;
-    Vec4 botColor_glitch;
+    Vec4 botColor_glitch; // w = fxIntensity (0..1)
+    Vec4 fxParams;        // x = fxMode (0..7), y = aspect (w/h), z = 0, w = 0
 };
-static_assert(sizeof(SkyPushConstants) == 48);
+static_assert(sizeof(SkyPushConstants) == 64);
 
 struct alignas(16) CloudDrawData {
     Vec4 centerSize;         // cx, cy, w, h
@@ -171,6 +174,7 @@ struct WeatherSnapshot {
     std::string cloudRegime = "CIRRUS";
     float solarElevationOverride = NAN;
     bool paused = false;
+    bool effectsEnabled = true;
     float depthBlur = 0.0f;
     float edgeTopHeight = 0.14f;
     float edgeTopIntensity = 0.85f;
@@ -193,16 +197,40 @@ public:
         weather_.gameTime = gameTime;
         weather_.solarElevationOverride = solarElevOverride;
         weather_.cloudRegime = cloudRegime;
+        markUiActiveLocked();
     }
 
     void setPaused(bool paused) {
         std::lock_guard<std::mutex> lk(mu_);
         weather_.paused = paused;
+        markUiActiveLocked();
+    }
+
+    void setEffectsEnabled(bool enabled) {
+        std::lock_guard<std::mutex> lk(mu_);
+        weather_.effectsEnabled = enabled;
+        markUiActiveLocked();
+    }
+
+    bool isEffectsEnabled() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return weather_.effectsEnabled;
+    }
+
+    bool isIdleLowPower() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (weather_.effectsEnabled || uiDirty_) return false;
+        auto elapsed = std::chrono::steady_clock::now() - lastUiActive_;
+        return elapsed > std::chrono::milliseconds(450);
     }
 
     void setDepthBlur(float amount) {
         std::lock_guard<std::mutex> lk(mu_);
-        weather_.depthBlur = std::clamp(amount, 0.0f, 1.0f);
+        float clamped = std::clamp(amount, 0.0f, 1.0f);
+        if (std::fabs(weather_.depthBlur - clamped) > 0.001f) {
+            weather_.depthBlur = clamped;
+            markUiActiveLocked();
+        }
     }
 
     void setEdgeBlur(float topH, float topInt, float botH, float botInt,
@@ -216,18 +244,26 @@ public:
         weather_.edgeTintG = tg;
         weather_.edgeTintB = tb;
         weather_.edgeTintA = ta;
+        markUiActiveLocked();
     }
 
-    void setGlassSurfaces(const GlassSurface* ptr, size_t count) {
+    bool setGlassSurfaces(const GlassSurface* ptr, size_t count) {
         std::lock_guard<std::mutex> lk(mu_);
         size_t n = std::min<size_t>(count, MAX_GLASS_SURFACES);
+        if (n == glassSurfaces_.size() &&
+            (n == 0 || std::memcmp(ptr, glassSurfaces_.data(), n * sizeof(GlassSurface)) == 0)) {
+            return false;
+        }
         glassSurfaces_.assign(ptr, ptr + n);
+        markUiActiveLocked();
+        return true;
     }
 
     void setTextLayerParams(uint32_t slot, const TextLayerState& state) {
         if (slot >= MAX_TEXT_LAYERS) return;
         std::lock_guard<std::mutex> lk(mu_);
         textLayers_[slot] = state;
+        markUiActiveLocked();
     }
 
     void queueTextMaskUpload(uint32_t slot, std::vector<uint8_t> rgba, uint32_t width, uint32_t height) {
@@ -237,17 +273,19 @@ public:
         pendingMasks_[slot].width = width;
         pendingMasks_[slot].height = height;
         pendingMasks_[slot].dirty = true;
+        markUiActiveLocked();
     }
 
     void snapshot(WeatherSnapshot& outWeather,
                   std::vector<GlassSurface>& outGlass,
-                  TextLayerState outText[MAX_TEXT_LAYERS]) const {
+                  TextLayerState outText[MAX_TEXT_LAYERS]) {
         std::lock_guard<std::mutex> lk(mu_);
         outWeather = weather_;
         outGlass = glassSurfaces_;
         for (uint32_t i = 0; i < MAX_TEXT_LAYERS; ++i) {
             outText[i] = textLayers_[i];
         }
+        uiDirty_ = false;
     }
 
     bool takePendingMask(uint32_t slot, PendingMaskUpload& out) {
@@ -270,12 +308,19 @@ public:
     }
 
 private:
+    void markUiActiveLocked() {
+        uiDirty_ = true;
+        lastUiActive_ = std::chrono::steady_clock::now();
+    }
+
     mutable std::mutex mu_;
     WeatherSnapshot weather_;
     std::vector<GlassSurface> glassSurfaces_;
     TextLayerState textLayers_[MAX_TEXT_LAYERS];
     PendingMaskUpload pendingMasks_[MAX_TEXT_LAYERS];
     FrameStats stats_;
+    bool uiDirty_ = true;
+    std::chrono::steady_clock::time_point lastUiActive_ = std::chrono::steady_clock::now();
 };
 
 } // namespace fmvk

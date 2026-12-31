@@ -113,6 +113,12 @@ public:
         cv_.notify_all();
     }
 
+    void wakeRenderThread() {
+        std::lock_guard<std::mutex> lk(mu_);
+        wakePending_ = true;
+        cv_.notify_all();
+    }
+
     void stop() {
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -191,6 +197,7 @@ private:
     bool surfaceChanged_ = false;
     bool surfaceCleared_ = false;
     bool resizeDirty_ = false;
+    bool wakePending_ = false;
     ANativeWindow* pendingWindow_ = nullptr;
     uint32_t pendingW_ = 0;
     uint32_t pendingH_ = 0;
@@ -308,6 +315,20 @@ private:
                     renderer->resize(ctx.swapchainExtent.width, ctx.swapchainExtent.height);
                 }
             }
+
+            // Battery & thermal saver: when weather animations are off, throttle FPS sharply while idle
+            // and wake up instantaneously (<1 ms) when the user scrolls or interacts.
+            if (!shared.isEffectsEnabled()) {
+                auto sleepDur = shared.isIdleLowPower()
+                    ? std::chrono::milliseconds(160)
+                    : std::chrono::milliseconds(30);
+                std::unique_lock<std::mutex> lk(mu_);
+                wakePending_ = false;
+                cv_.wait_for(lk, sleepDur, [this]() {
+                    return !running_ || surfaceChanged_ || appPaused_ || resizeDirty_ || wakePending_;
+                });
+                wakePending_ = false;
+            }
         }
 
         if (ctx.device != VK_NULL_HANDLE) vkDeviceWaitIdle(ctx.device);
@@ -405,6 +426,13 @@ Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeSetAppPaused(
 }
 
 JNIEXPORT void JNICALL
+Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeSetWeatherEffectsEnabled(
+    JNIEnv* /*env*/, jclass /*clazz*/, jboolean enabled) {
+    fmvk::gHost.shared.setEffectsEnabled(enabled == JNI_TRUE);
+    fmvk::gHost.wakeRenderThread();
+}
+
+JNIEXPORT void JNICALL
 Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeSetWeatherState(
     JNIEnv* env, jclass /*clazz*/, jstring jBiome, jstring jGameTime,
     jfloat solarElevOverride, jstring jCloudRegime) {
@@ -414,12 +442,14 @@ Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeSetWeatherState(
         solarElevOverride,
         fmvk::jstringToStd(env, jCloudRegime)
     );
+    fmvk::gHost.wakeRenderThread();
 }
 
 JNIEXPORT void JNICALL
 Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeSetDepthBlur(
     JNIEnv* /*env*/, jclass /*clazz*/, jfloat amount) {
     fmvk::gHost.shared.setDepthBlur(amount);
+    fmvk::gHost.wakeRenderThread();
 }
 
 JNIEXPORT void JNICALL
@@ -428,13 +458,16 @@ Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeSetEdgeBlur(
     jfloat topH, jfloat topInt, jfloat botH, jfloat botInt,
     jfloat tr, jfloat tg, jfloat tb, jfloat ta) {
     fmvk::gHost.shared.setEdgeBlur(topH, topInt, botH, botInt, tr, tg, tb, ta);
+    fmvk::gHost.wakeRenderThread();
 }
 
 JNIEXPORT void JNICALL
 Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeSetGlassSurfaces(
     JNIEnv* env, jclass /*clazz*/, jfloatArray jPacked, jint count) {
     if (count <= 0 || !jPacked) {
-        fmvk::gHost.shared.setGlassSurfaces(nullptr, 0);
+        if (fmvk::gHost.shared.setGlassSurfaces(nullptr, 0)) {
+            fmvk::gHost.wakeRenderThread();
+        }
         return;
     }
     size_t n = std::min<size_t>(static_cast<size_t>(count), fmvk::MAX_GLASS_SURFACES);
@@ -444,7 +477,9 @@ Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeSetGlassSurfaces(
     fmvk::GlassSurface local[fmvk::MAX_GLASS_SURFACES];
     env->GetFloatArrayRegion(jPacked, 0, static_cast<jsize>(n * fmvk::GLASS_FLOATS_PER_SURFACE),
                              reinterpret_cast<jfloat*>(local));
-    fmvk::gHost.shared.setGlassSurfaces(local, n);
+    if (fmvk::gHost.shared.setGlassSurfaces(local, n)) {
+        fmvk::gHost.wakeRenderThread();
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -466,6 +501,7 @@ Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeSetTextLayerParams(
     st.shadowStrength = shadowStrength;
     st.visible = (visible == JNI_TRUE);
     fmvk::gHost.shared.setTextLayerParams(static_cast<uint32_t>(slot), st);
+    fmvk::gHost.wakeRenderThread();
 }
 
 JNIEXPORT void JNICALL
@@ -493,6 +529,7 @@ Java_com_foumacro_mini_vk_VulkanWeatherEngine_nativeUploadTextMask(
     AndroidBitmap_unlockPixels(env, bitmap);
 
     fmvk::gHost.shared.queueTextMaskUpload(static_cast<uint32_t>(slot), std::move(copy), info.width, info.height);
+    fmvk::gHost.wakeRenderThread();
 }
 
 JNIEXPORT void JNICALL

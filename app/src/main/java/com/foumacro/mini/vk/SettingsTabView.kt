@@ -29,6 +29,7 @@ class SettingsTabView(
 ) : FrameLayout(context) {
 
     var onToggle: ((key: String, value: Any) -> Unit)? = null
+    var onToggleWeatherEffects: ((Boolean) -> Unit)? = null
     var onChangePreview: ((PreviewState) -> Unit)? = null
     var onUnlockWeatherPreview: (() -> Unit)? = null
     var onRepair: (() -> Unit)? = null
@@ -69,6 +70,7 @@ class SettingsTabView(
     // Performance & General
     private val perfBtns = ArrayList<Pair<String, FrameLayout>>()
     private val generalSwitches = LinkedHashMap<String, IosSwitchView>()
+    private val weatherEffectsSwitch: IosSwitchView
 
     private var theme = BiomeTheme.forScene("NORMAL", "Daytime")
 
@@ -263,6 +265,26 @@ class SettingsTabView(
         perfCard.addView(perfRow)
         contentCol.addView(perfCard, cardLp(dp(14f)))
 
+        // 3b. Display & Battery card (turn off weather shaders/particles to save battery & reduce heat)
+        val dispCard = makeGlassCard()
+        dispCard.addView(makeKicker("DISPLAY & BATTERY"))
+        val fxRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4f), 0, dp(4f))
+        }
+        val fxCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        fxCol.addView(makeText("Weather animations", 14.5f, fontMedium, Color.WHITE))
+        fxCol.addView(makeText("Turn off to save battery and reduce heat", 11.5f, fontRegular, Color.argb(200, 224, 234, 248)))
+        weatherEffectsSwitch = IosSwitchView(context).apply {
+            setCheckedImmediate(true)
+            onCheckedChange = { next -> onToggleWeatherEffects?.invoke(next) }
+        }
+        fxRow.addView(fxCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(12f) })
+        fxRow.addView(weatherEffectsSwitch)
+        dispCard.addView(fxRow)
+        contentCol.addView(dispCard, cardLp(dp(14f)))
+
         // 4. General toggles card
         val genCard = makeGlassCard()
         genCard.addView(makeKicker("GENERAL"))
@@ -356,7 +378,7 @@ class SettingsTabView(
             ),
         )
 
-        val versionTv = makeText("FouMacro mini 1.11 - Vulkan 1.1", 12f, fontRegular, Color.argb(176, 255, 255, 255)).apply {
+        val versionTv = makeText("FouMacro mini 1.2 - Vulkan 1.1", 12f, fontRegular, Color.argb(176, 255, 255, 255)).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
             isClickable = true
@@ -397,6 +419,10 @@ class SettingsTabView(
     fun setWeatherPreviewUnlocked(unlocked: Boolean) {
         previewUnlocked = unlocked
         prevCard.visibility = if (unlocked) VISIBLE else GONE
+    }
+
+    fun setWeatherEffectsEnabled(enabled: Boolean) {
+        weatherEffectsSwitch.setCheckedImmediate(enabled)
     }
 
     private fun emitPreview(next: PreviewState) {

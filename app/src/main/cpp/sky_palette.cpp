@@ -84,16 +84,18 @@ void SkyPaletteEngine::evaluate(const std::string& biomeRaw, float elevationDeg,
         setHex(out, 0xFFD363, 0xFFF0BA, 0xFFFFFF);
     } else if (b == "GLITCHED") {
         setHex(out, 0x000000, 0x000000, 0x000000);
+    } else if (b == "AURORA") {
+        setHex(out, 0x040B1A, 0x082438, 0x0D4252);
     } else if (b == "LOST FOREST") {
-        setHex(out, 0x0C3B26, 0x1E6E46, 0x42A870);
+        setHex(out, 0x07241A, 0x144F37, 0x2E8B63);
     } else if (b == "DREAMSPACE") {
-        setHex(out, 0x521B85, 0xB543D4, 0xF59AE8);
+        setHex(out, 0xF472B6, 0xFBCFE8, 0xFFF8FC);
     } else if (b == "CYBERSPACE") {
-        setHex(out, 0x03172E, 0x0B5682, 0x2FD3FF);
+        setHex(out, 0x1278E8, 0x073473, 0x020B1F);
     } else if (b == "THE RADIANT FOREST") {
-        setHex(out, 0x5A7020, 0xBCC44E, 0xFFF4B0);
+        setHex(out, 0x4F6B1E, 0xC9CE48, 0xFFF7C2);
     } else if (b == "SINGULARITY") {
-        setHex(out, 0x0C0521, 0x3D1D7A, 0x7B4BD6);
+        setHex(out, 0x030205, 0x2B0D02, 0xEA580C, 0.56f);
     } else if (b == "GRAVEYARD") {
         setHex(out, 0x1A211A, 0x3A4537, 0x5E6B5A);
     } else if (b == "PUMPKIN MOON") {

@@ -93,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private var lastClockText = ""
     private var lastStatsLine = "Demo · Vulkan 1.1 Engine"
     private var weatherPreviewUnlocked = false
+    private var weatherEffectsEnabled = true
 
     // Continuous 24h day/night cycle & Welcome real-world clock refresh
     private var cycleSolarDeg = 56f
@@ -108,6 +109,9 @@ class MainActivity : AppCompatActivity() {
     private var anchorBiomeRemainingS = 0.0
     private var anchorHasBiomeDuration = false
     private var anchorClockMins = Double.NaN
+    private var clockRateMinsPerSec = SOLS_MINS_PER_REAL_S
+    private var pendingClockMins = Double.NaN
+    private var pendingClockAtMs = 0L
     private var lastDisplayedRunningS = -1L
     private var lastDisplayedWorkingS = -1L
     private var lastDisplayedBiomeElapsedS = -1L
@@ -192,18 +196,55 @@ class MainActivity : AppCompatActivity() {
 
         val srvClockMins = resolveSolarMinutes(st)
         val nextClockMins = if (!srvClockMins.isNaN() && hadAnchor && !anchorClockMins.isNaN() &&
-            prev.state == "running" && st.state == "running"
+            prev.state != "terminated" && st.state != "terminated"
         ) {
-            val liveMins = ((anchorClockMins + dtS * SOLS_MINS_PER_REAL_S) % 1440.0 + 1440.0) % 1440.0
+            val liveMins = ((anchorClockMins + dtS * clockRateMinsPerSec) % 1440.0 + 1440.0) % 1440.0
             var dMins = srvClockMins - liveMins
             while (dMins > 720.0) dMins -= 1440.0
             while (dMins <= -720.0) dMins += 1440.0
-            if (kotlin.math.abs(dMins) <= 10.0) {
-                ((liveMins + dMins.coerceAtLeast(0.0) * 0.25) % 1440.0 + 1440.0) % 1440.0
+            if (dMins in -45.0..45.0) {
+                pendingClockMins = Double.NaN
+                when {
+                    dMins < -1.0 -> {
+                        // Never reverse! Smoothly slow down so the game clock catches up.
+                        clockRateMinsPerSec = (SOLS_MINS_PER_REAL_S + dMins * 0.12).coerceIn(2.2, SOLS_MINS_PER_REAL_S)
+                        liveMins
+                    }
+                    dMins > 1.0 -> {
+                        clockRateMinsPerSec = (SOLS_MINS_PER_REAL_S + dMins * 0.08).coerceIn(SOLS_MINS_PER_REAL_S, 6.5)
+                        ((liveMins + dMins * 0.30) % 1440.0 + 1440.0) % 1440.0
+                    }
+                    else -> {
+                        clockRateMinsPerSec = SOLS_MINS_PER_REAL_S
+                        liveMins
+                    }
+                }
             } else {
-                srvClockMins
+                // Big jump (> 45m): require 2 consistent polls before resyncing (guards OCR glitches).
+                if (!pendingClockMins.isNaN()) {
+                    val pElapsedS = ((nowMs - pendingClockAtMs).coerceAtLeast(0L)) / 1000.0
+                    val pExpected = ((pendingClockMins + pElapsedS * SOLS_MINS_PER_REAL_S) % 1440.0 + 1440.0) % 1440.0
+                    var pDiff = srvClockMins - pExpected
+                    while (pDiff > 720.0) pDiff -= 1440.0
+                    while (pDiff <= -720.0) pDiff += 1440.0
+                    if (kotlin.math.abs(pDiff) <= 20.0) {
+                        clockRateMinsPerSec = SOLS_MINS_PER_REAL_S
+                        pendingClockMins = Double.NaN
+                        srvClockMins
+                    } else {
+                        pendingClockMins = srvClockMins
+                        pendingClockAtMs = nowMs
+                        liveMins
+                    }
+                } else {
+                    pendingClockMins = srvClockMins
+                    pendingClockAtMs = nowMs
+                    liveMins
+                }
             }
         } else {
+            clockRateMinsPerSec = SOLS_MINS_PER_REAL_S
+            pendingClockMins = Double.NaN
             srvClockMins
         }
 
@@ -267,7 +308,7 @@ class MainActivity : AppCompatActivity() {
                 var nextClock = status.gameClock
                 var nextPhase = status.gameTime
                 if (!anchorClockMins.isNaN() && !preview.enabled && status.state != "terminated") {
-                    val liveMins = ((anchorClockMins + dtS * SOLS_MINS_PER_REAL_S) % 1440.0 + 1440.0) % 1440.0
+                    val liveMins = ((anchorClockMins + dtS * clockRateMinsPerSec) % 1440.0 + 1440.0) % 1440.0
                     val m = liveMins.toInt() % 1440
                     nextClock = String.format(Locale.US, "%02d:%02d", m / 60, m % 60)
                     nextPhase = LockScreenModel.phaseForUnwrappedDeg(LockScreenModel.unwrappedDegFromExactMinutes(liveMins))
@@ -414,8 +455,11 @@ class MainActivity : AppCompatActivity() {
         clockHeightSpring.snap(lockCfg.clockHeightDp.coerceIn(120f, 345f))
         weatherPreviewUnlocked = getSharedPreferences("foumacro_dev_v1", MODE_PRIVATE)
             .getBoolean("weather_preview_unlocked", false)
+        weatherEffectsEnabled = getSharedPreferences("foumacro_app_v1", MODE_PRIVATE)
+            .getBoolean("weather_effects_enabled", true)
 
         VulkanWeatherEngine.initialize(this)
+        VulkanWeatherEngine.setWeatherEffectsEnabled(weatherEffectsEnabled)
 
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0B1324"))
@@ -805,6 +849,16 @@ class MainActivity : AppCompatActivity() {
                 pcPill.setWeatherPreviewVisible(true)
             }
         }
+        settingsTabView.onToggleWeatherEffects = { enabled ->
+            weatherEffectsEnabled = enabled
+            getSharedPreferences("foumacro_app_v1", MODE_PRIVATE)
+                .edit()
+                .putBoolean("weather_effects_enabled", enabled)
+                .apply()
+            VulkanWeatherEngine.setWeatherEffectsEnabled(enabled)
+            syncWeatherToVulkan()
+        }
+        settingsTabView.setWeatherEffectsEnabled(weatherEffectsEnabled)
         settingsTabView.setWeatherPreviewUnlocked(weatherPreviewUnlocked)
         rootLayout.addView(settingsTabView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
     }
@@ -1394,7 +1448,7 @@ class MainActivity : AppCompatActivity() {
             !ctx.isTerminated -> {
                 if (!anchorClockMins.isNaN() && liveAnchorMs > 0L) {
                     val dtS = ((SystemClock.elapsedRealtime() - liveAnchorMs).coerceAtLeast(0L)) / 1000.0
-                    val liveMins = ((anchorClockMins + dtS * SOLS_MINS_PER_REAL_S) % 1440.0 + 1440.0) % 1440.0
+                    val liveMins = ((anchorClockMins + dtS * clockRateMinsPerSec) % 1440.0 + 1440.0) % 1440.0
                     LockScreenModel.unwrappedDegFromExactMinutes(liveMins)
                 } else {
                     val parsedClockDeg = LockScreenModel.parseGameClockToUnwrappedDeg(status.gameClock)

@@ -331,6 +331,10 @@ private:
     void buildDustGrains(float dt, bool paused, float nightFactor);
     void buildHellClouds(float dt, bool paused);
     void buildCorruptionClouds(float dt, bool paused);
+    void buildAuroraClouds(float dt, bool paused);
+    void buildLostForestMist(float dt, bool paused);
+    void buildDreamspaceClouds(float dt, bool paused);
+    void buildRadiantForestClouds(float dt, bool paused);
     void buildHeavenClouds(float dt, bool paused);
     void buildNullMist(float dt, bool paused);
     void buildGlitchClouds(float dt, bool paused);

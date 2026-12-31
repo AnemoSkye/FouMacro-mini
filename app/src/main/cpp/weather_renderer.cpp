@@ -1572,6 +1572,86 @@ void WeatherRenderer::buildCorruptionClouds(float dt, bool paused) {
     }
 }
 
+void WeatherRenderer::buildAuroraClouds(float dt, bool paused) {
+    const auto& list = !cirrusL_.empty() ? cirrusL_ : altoL_;
+    if (list.empty() || cloudParticles_.empty()) return;
+    for (int i = 0; i < 4; ++i) {
+        auto& p = cloudParticles_[(i * 4 + 2) % cloudParticles_.size()];
+        if (!paused) {
+            p.xNorm += p.speedNorm * 0.55f * dt;
+            if (p.xNorm > 1.85f) p.xNorm = -0.85f;
+        }
+        const auto& pair = list[i % list.size()];
+        float w = width_ * (0.90f + (i % 2) * 0.32f);
+        float h = w / std::max(0.65f, pair.aspect);
+        float y = (0.14f + (i % 3) * 0.17f) * height_;
+        queueCloud(pair, p.xNorm * width_, y, w, h,
+                   0.04f, 0.11f, 0.18f, 0.24f, 0.94f, 0.78f, 0.09f, 0.32f, 0.42f, 0.38f, 1.00f, 0.86f,
+                   0.05f, 0.82f, 0.40f, 1.0f, 1.0f, 1.0f, 0.42f,
+                   0.92f, 1.0f, 0.0f, p.seed, 1.0f, 0.0f, 0.78f, 0.50f, 0.36f, 0.34f);
+    }
+}
+
+void WeatherRenderer::buildLostForestMist(float dt, bool paused) {
+    if (!wispy_.empty() && !cloudParticles_.empty()) {
+        for (int i = 0; i < 5; ++i) {
+            auto& p = cloudParticles_[(i * 2) % cloudParticles_.size()];
+            if (!paused) {
+                p.xNorm += (0.012f + (i % 2) * 0.006f) * dt;
+                if (p.xNorm > 1.85f) p.xNorm = -0.85f;
+            }
+            const auto& pair = wispy_[i % wispy_.size()];
+            float w = width_ * (1.18f + (i % 2) * 0.34f);
+            float h = w / std::max(0.7f, pair.aspect);
+            float y = (0.20f + i * 0.16f) * height_;
+            queueCloud(pair, p.xNorm * width_, y, w, h,
+                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
+                       0.32f, 0.78f, 0.56f, 0.18f + (i % 2) * 0.06f, 1.0f, 0.0f, 0.0f, p.seed);
+        }
+    }
+}
+
+void WeatherRenderer::buildDreamspaceClouds(float dt, bool paused) {
+    // Volumetric clouds inspired by Corruption, re-paletted to dreamy pastel pink -> pearl white
+    const auto& list = !nimboL_.empty() ? nimboL_ : cumulusL_;
+    if (list.empty() || cloudParticles_.empty()) return;
+    for (int i = 0; i < 5; ++i) {
+        auto& p = cloudParticles_[(i * 3 + 1) % cloudParticles_.size()];
+        if (!paused) {
+            p.xNorm += p.speedNorm * 1.05f * dt;
+            if (p.xNorm > 1.85f) p.xNorm = -0.85f;
+        }
+        const auto& pair = list[i % list.size()];
+        float w = width_ * (0.90f + (i % 2) * 0.34f);
+        float h = w / std::max(0.6f, pair.aspect);
+        float y = (0.09f + (i % 3) * 0.14f) * height_;
+        queueCloud(pair, p.xNorm * width_, y, w, h,
+                   0.86f, 0.42f, 0.68f, 1.00f, 0.96f, 0.99f, 0.96f, 0.72f, 0.88f, 1.00f, 0.99f, 1.00f,
+                   -0.30f, 0.72f, 0.45f, 1.0f, 1.0f, 1.0f, 0.76f,
+                   1.04f, 1.0f, 0.0f, p.seed, 1.0f, 0.0f, 0.0f, 0.34f, 0.16f, 0.36f);
+    }
+}
+
+void WeatherRenderer::buildRadiantForestClouds(float dt, bool paused) {
+    const auto& list = !cumulusL_.empty() ? cumulusL_ : altoL_;
+    if (list.empty() || cloudParticles_.empty()) return;
+    for (int i = 0; i < 5; ++i) {
+        auto& p = cloudParticles_[(i * 3) % cloudParticles_.size()];
+        if (!paused) {
+            p.xNorm += p.speedNorm * 0.60f * dt;
+            if (p.xNorm > 1.85f) p.xNorm = -0.85f;
+        }
+        const auto& pair = list[i % list.size()];
+        float w = width_ * (0.82f + (i % 3) * 0.26f);
+        float h = w / std::max(0.6f, pair.aspect);
+        float y = (0.14f + (i % 3) * 0.17f) * height_;
+        queueCloud(pair, p.xNorm * width_, y, w, h,
+                   0.52f, 0.60f, 0.24f, 1.00f, 0.98f, 0.82f, 0.84f, 0.84f, 0.48f, 1.00f, 1.00f, 0.90f,
+                   0.0f, 0.84f, 0.42f, 1.0f, 1.0f, 1.0f, 0.72f,
+                   1.05f, 1.0f, 0.0f, p.seed, 1.0f, 0.0f, 0.18f, 0.50f, 0.06f, 0.38f);
+    }
+}
+
 void WeatherRenderer::buildHeavenClouds(float dt, bool paused) {
     const auto& list = !cumulusL_.empty() ? cumulusL_ : altoL_;
     if (list.empty() || cloudParticles_.empty()) return;
@@ -1826,6 +1906,7 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
         return b == "LOADING" || b == "TERMINATED";
     };
 
+    const bool fxOn = snapWeather_.effectsEnabled;
     if (!paletteInit_) {
         displayBiome_ = biome;
         targetBiome_ = biome;
@@ -1839,7 +1920,7 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
         if (biome != targetBiome_) {
             if (transPhase_ == WeatherTransPhase::IDLE) {
                 targetBiome_ = biome;
-                if (isEmptyBiome(displayBiome_)) {
+                if (!fxOn || isEmptyBiome(displayBiome_)) {
                     transStartPalette_.copyFrom(curPalette_);
                     transPhase_ = WeatherTransPhase::GRADIENT_LERP;
                     transT_ = 0.0f;
@@ -1863,7 +1944,7 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
 
         switch (transPhase_) {
             case WeatherTransPhase::IDLE:
-                elementAlpha_ = 1.0f;
+                elementAlpha_ = fxOn ? 1.0f : 0.0f;
                 palette_.evaluate(displayBiome_, elev, isPM, tgtPalette_);
                 curPalette_.lerpToward(tgtPalette_, std::clamp(dt * 10.0f, 0.0f, 1.0f));
                 break;
@@ -1872,7 +1953,7 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
                 elementAlpha_ = 1.0f - smoothstepF(0.0f, 1.0f, transT_);
                 palette_.evaluate(displayBiome_, elev, isPM, tgtPalette_);
                 curPalette_.lerpToward(tgtPalette_, std::clamp(dt * 10.0f, 0.0f, 1.0f));
-                if (transT_ >= 1.0f) {
+                if (!fxOn || transT_ >= 1.0f) {
                     elementAlpha_ = 0.0f;
                     transStartPalette_.copyFrom(curPalette_);
                     transPhase_ = WeatherTransPhase::GRADIENT_LERP;
@@ -1885,12 +1966,12 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
                 palette_.evaluate(targetBiome_, elev, isPM, tgtPalette_);
                 SkyPaletteEngine::lerpPaletteLab(transStartPalette_, tgtPalette_,
                                                  smoothstepF(0.0f, 1.0f, transT_), curPalette_);
-                if (transT_ >= 1.0f) {
+                if (!fxOn || transT_ >= 1.0f) {
                     curPalette_.copyFrom(tgtPalette_);
                     displayBiome_ = targetBiome_;
-                    if (isEmptyBiome(displayBiome_)) {
+                    if (!fxOn || isEmptyBiome(displayBiome_)) {
                         transPhase_ = WeatherTransPhase::IDLE;
-                        elementAlpha_ = 1.0f;
+                        elementAlpha_ = fxOn ? 1.0f : 0.0f;
                         transT_ = 0.0f;
                     } else {
                         transPhase_ = WeatherTransPhase::FADE_IN;
@@ -1904,9 +1985,9 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
                 elementAlpha_ = smoothstepF(0.0f, 1.0f, transT_);
                 palette_.evaluate(displayBiome_, elev, isPM, tgtPalette_);
                 curPalette_.lerpToward(tgtPalette_, std::clamp(dt * 10.0f, 0.0f, 1.0f));
-                if (transT_ >= 1.0f) {
+                if (!fxOn || transT_ >= 1.0f) {
                     transPhase_ = WeatherTransPhase::IDLE;
-                    elementAlpha_ = 1.0f;
+                    elementAlpha_ = fxOn ? 1.0f : 0.0f;
                     transT_ = 0.0f;
                 }
                 break;
@@ -1935,7 +2016,7 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
     float moonY = 0.31f - 0.235f * std::sin(nightT * PI_F);
 
     bool paused = snapWeather_.paused;
-    if (elementAlpha_ > 0.004f) {
+    if (fxOn && elementAlpha_ > 0.004f) {
         const std::string& activeBiome = displayBiome_;
         if (activeBiome == "LOADING" || activeBiome == "TERMINATED") {
             // Calm stock blue gradient only
@@ -2011,6 +2092,28 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
             buildRisingMotes(dt, paused, 1.0f, 0.95f, 0.72f, 0.85f);
         } else if (activeBiome == "GLITCHED") {
             buildGlitchClouds(dt, paused);
+        } else if (activeBiome == "AURORA") {
+            buildNebula(0.06f, 0.45f, 0.48f, 0.16f);
+            buildStars(1.25f, 1.0f);
+            buildShootingStars(dt, paused, 0.24f);
+            buildAuroraClouds(dt, paused);
+        } else if (activeBiome == "LOST FOREST") {
+            buildLostForestMist(dt, paused);
+            buildRisingMotes(dt, paused, 0.74f, 1.00f, 0.42f, 0.88f);
+        } else if (activeBiome == "DREAMSPACE") {
+            buildDreamspaceClouds(dt, paused);
+            buildWindRibbons(dt, paused, 1.00f, 0.80f, 0.94f, 1.05f);
+            buildRisingMotes(dt, paused, 1.00f, 0.88f, 0.97f, 0.82f);
+        } else if (activeBiome == "CYBERSPACE") {
+            buildNebula(0.06f, 0.36f, 0.95f, 0.14f);
+            buildRisingMotes(dt, paused, 0.35f, 0.88f, 1.00f, 0.42f);
+        } else if (activeBiome == "THE RADIANT FOREST") {
+            buildSunRig(true, false, 34.0f, 0.72f, 56.0f, true);
+            buildRadiantForestClouds(dt, paused);
+            buildRisingMotes(dt, paused, 1.00f, 0.96f, 0.56f, 0.90f);
+        } else if (activeBiome == "SINGULARITY") {
+            buildStars(0.85f, 0.82f);
+            buildRisingMotes(dt, paused, 1.00f, 0.58f, 0.16f, 0.58f);
         } else {
             buildRisingMotes(dt, paused, 1.0f, 1.0f, 1.0f, 0.22f);
         }
@@ -2075,10 +2178,22 @@ bool WeatherRenderer::renderFrame(float dtRaw, SharedEngineState& shared) {
         vkCmdSetScissor(cmd, 0, 1, &sc);
 
         // Sky fullscreen triangle
+        float skyFxMode = 0.0f;
+        if (displayBiome_ == "GLITCHED") skyFxMode = 1.0f;
+        else if (displayBiome_ == "AURORA") skyFxMode = 2.0f;
+        else if (displayBiome_ == "CYBERSPACE") skyFxMode = 3.0f;
+        else if (displayBiome_ == "SINGULARITY") skyFxMode = 4.0f;
+        else if (displayBiome_ == "LOST FOREST") skyFxMode = 5.0f;
+        else if (displayBiome_ == "THE RADIANT FOREST") skyFxMode = 6.0f;
+        else if (displayBiome_ == "DREAMSPACE") skyFxMode = 7.0f;
+        float skyFxInt = (fxOn && skyFxMode > 0.5f) ? elementAlpha_ : 0.0f;
+        float skyAspect = static_cast<float>(width_) / std::max(1.0f, static_cast<float>(height_));
+
         SkyPushConstants skyPc{};
         skyPc.topColor_midStop = {curPalette_.top[0], curPalette_.top[1], curPalette_.top[2], curPalette_.midStop};
         skyPc.midColor_time = {curPalette_.mid[0], curPalette_.mid[1], curPalette_.mid[2], timeSec_};
-        skyPc.botColor_glitch = {curPalette_.bot[0], curPalette_.bot[1], curPalette_.bot[2], (displayBiome_ == "GLITCHED") ? elementAlpha_ : 0.0f};
+        skyPc.botColor_glitch = {curPalette_.bot[0], curPalette_.bot[1], curPalette_.bot[2], skyFxInt};
+        skyPc.fxParams = {skyFxMode, skyAspect, 0.0f, 0.0f};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipe_);
         vkCmdPushConstants(cmd, skyLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(skyPc), &skyPc);
         vkCmdDraw(cmd, 3, 1, 0, 0);

@@ -39,6 +39,7 @@ object BiomeIconView {
         "NULL" to "visibility",
         "HEAVEN" to "flare",
         "GLITCHED" to "bug-report",
+        "AURORA" to "auto-awesome",
         "LOST FOREST" to "park",
         "DREAMSPACE" to "psychology",
         "CYBERSPACE" to "memory",

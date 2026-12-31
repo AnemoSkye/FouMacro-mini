@@ -104,6 +104,10 @@ object VulkanWeatherEngine {
         nativeSetAppPaused(paused)
     }
 
+    fun setWeatherEffectsEnabled(enabled: Boolean) {
+        nativeSetWeatherEffectsEnabled(enabled)
+    }
+
     fun setWeatherState(
         biome: String,
         gameTime: String,
@@ -180,6 +184,7 @@ object VulkanWeatherEngine {
     @JvmStatic private external fun nativeResize(width: Int, height: Int)
     @JvmStatic private external fun nativeSetPaused(paused: Boolean)
     @JvmStatic private external fun nativeSetAppPaused(paused: Boolean)
+    @JvmStatic private external fun nativeSetWeatherEffectsEnabled(enabled: Boolean)
     @JvmStatic private external fun nativeSetWeatherState(
         biome: String,
         gameTime: String,
